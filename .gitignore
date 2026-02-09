@@ -1,0 +1,103 @@
+# =========================
+
+# Python cache
+
+# =========================
+
+**pycache**/
+*.py[cod]
+*$py.class
+
+# =========================
+
+# Virtual environments
+
+# =========================
+
+venv/
+.env/
+.env.*
+.venv/
+env/
+
+# =========================
+
+# Environment variables (secrets)
+
+# =========================
+
+.env
+
+# =========================
+
+# Flask / app temp files
+
+# =========================
+
+instance/
+*.log
+*.sqlite3
+*.db
+
+# =========================
+
+# Temporary processing files
+
+# =========================
+
+tmp/
+temp/
+*.webm
+*.mp4
+*.avi
+*.mov
+output/
+exports/
+
+# =========================
+
+# Jupyter notebooks
+
+# =========================
+
+.ipynb_checkpoints/
+
+# =========================
+
+# IDE / editor folders
+
+# =========================
+
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# =========================
+
+# OS files
+
+# =========================
+
+.DS_Store
+Thumbs.db
+
+# =========================
+
+# AWS / credentials safety
+
+# =========================
+
+.aws/
+credentials
+config
+
+# =========================
+
+# Build / distribution
+
+# =========================
+
+build/
+dist/
+*.egg-info/

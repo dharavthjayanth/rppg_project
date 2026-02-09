@@ -1,0 +1,427 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Wellio — Dashboard</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+
+<div class="container">
+
+  <!-- NAVBAR -->
+  <div class="nav">
+    <div class="brand">
+      <div class="logo"></div>
+      <div>
+        <h1>Wellio Vision Health</h1>
+        <p>AI-powered rPPG wellness analytics</p>
+      </div>
+    </div>
+
+    <div class="profile">
+      {% if user.picture %}
+      <img class="avatar" src="{{ user.picture }}" alt="Profile">
+      {% endif %}
+      <div class="pchip">
+        <b>{{ user.name }}</b>
+        <span>{{ user.email }}</span>
+      </div>
+      <a class="pill" href="/logout">Logout</a>
+    </div>
+  </div>
+
+  <div style="height:16px"></div>
+
+  <div class="grid grid-2">
+
+    <!-- LEFT PANEL — SCAN -->
+    <div class="card">
+
+      <div class="row">
+        <div>
+          <h2>Wellness Scan</h2>
+          <div class="sub">Sit still • Good lighting • 90s recording</div>
+        </div>
+        <div class="spacer"></div>
+        <span class="pill">Session: <b id="sid">—</b></span>
+      </div>
+
+      <div style="height:12px"></div>
+
+      <!-- Camera -->
+      <div class="videoWrap">
+        <video id="preview" autoplay playsinline muted></video>
+        <div class="overlay">
+          <div class="badge"><span class="dot" id="dot"></span><b id="status">Idle</b></div>
+          <div class="badge">Timer: <b id="timer">90s</b></div>
+        </div>
+      </div>
+
+      <div class="banner" id="banner">
+        Tip: Keep your face centered and avoid movement.
+      </div>
+
+      <!-- KPI CARDS -->
+      <div style="height:14px"></div>
+
+      <div class="kpis">
+
+        <div class="kpi">
+          <div class="k">Confidence</div>
+          <div class="v"><span id="confText">—</span></div>
+          <div class="gauge"><div id="confBar"></div></div>
+          <div class="s">High ≥ 75 • Medium 55–74 • Low &lt; 55</div>
+        </div>
+
+        <div class="kpi">
+          <div class="k">Signal Quality</div>
+          <div class="v"><span id="sqText">—</span></div>
+          <div class="s">0–10 scale</div>
+        </div>
+
+        <div class="kpi">
+          <div class="k">Heart Rate</div>
+          <div class="v"><span id="hrText">—</span></div>
+          <div class="s">rPPG estimate</div>
+        </div>
+
+        <div class="kpi">
+          <div class="k">HRV (SDNN)</div>
+          <div class="v"><span id="hrvText">—</span></div>
+          <div class="s">Experimental (gated)</div>
+        </div>
+
+      </div>
+
+      <!-- BUTTONS -->
+      <div style="height:16px"></div>
+
+      <div class="row">
+        <button class="btn primary" id="btnStart" onclick="startSession()">Start Session</button>
+        <button class="btn" id="btnRec" onclick="startRecording()" disabled>Record 90s</button>
+        <button class="btn" id="btnUpload" onclick="uploadVideo()" disabled>Generate Report</button>
+
+        <div class="spacer"></div>
+
+        <a class="linkBtn" id="openReportBtn" href="#" style="display:none;" target="_blank" rel="noreferrer">
+          Open Report
+        </a>
+
+        <a class="linkBtn" id="downloadReportBtn" href="#" style="display:none;" target="_blank" rel="noreferrer">
+          Download Report
+        </a>
+      </div>
+
+      <p class="small" style="margin-top:12px;">
+        Wellness & research demo only • Not a medical device • No SpO₂/BP
+      </p>
+
+    </div>
+
+    <!-- RIGHT PANEL — HISTORY -->
+    <div class="card">
+
+      <div class="row">
+        <div>
+          <h2>Session History</h2>
+          <div class="sub">Last 10 sessions from S3 summaries</div>
+        </div>
+        <div class="spacer"></div>
+        <button class="btn" onclick="loadHistory()">Refresh</button>
+      </div>
+
+      <div style="height:12px"></div>
+
+      <div class="tableWrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Time (UTC)</th>
+              <th>HR</th>
+              <th>Confidence</th>
+              <th>Quality</th>
+              <th>Motion</th>
+              <th>Lighting</th>
+            </tr>
+          </thead>
+          <tbody id="histBody">
+            <tr><td colspan="6" class="small">No sessions yet. Run a scan.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="hr"></div>
+
+      <div class="small">
+        Judge tip: run one good-light scan + one low-light scan to show confidence gating.
+      </div>
+
+    </div>
+
+  </div>
+</div>
+
+<script>
+  const preview = document.getElementById('preview');
+  const sidEl = document.getElementById('sid');
+  const statusEl = document.getElementById('status');
+  const timerEl = document.getElementById('timer');
+  const bannerEl = document.getElementById('banner');
+
+  const confText = document.getElementById('confText');
+  const confBar = document.getElementById('confBar');
+  const sqText = document.getElementById('sqText');
+  const hrText = document.getElementById('hrText');
+  const hrvText = document.getElementById('hrvText');
+
+  const btnStart = document.getElementById('btnStart');
+  const btnRec = document.getElementById('btnRec');
+  const btnUpload = document.getElementById('btnUpload');
+
+  const openReportBtn = document.getElementById('openReportBtn');
+  const downloadReportBtn = document.getElementById('downloadReportBtn');
+
+  const histBody = document.getElementById('histBody');
+
+  const dot = document.getElementById('dot');
+
+  let stream = null;
+  let mediaRecorder = null;
+  let chunks = [];
+  let recordedBlob = null;
+  let sessionId = null;
+
+  const DURATION = 90;
+  let remaining = DURATION;
+  let tick = null;
+
+  function setDot(mode){
+    dot.classList.remove('good','bad');
+    if(mode === 'good') dot.classList.add('good');
+    if(mode === 'bad') dot.classList.add('bad');
+  }
+
+  function setBanner(msg, level){
+    bannerEl.textContent = msg;
+    bannerEl.classList.remove('good','warn','bad');
+    if(level) bannerEl.classList.add(level);
+  }
+
+  function setStatus(text, level){
+    statusEl.textContent = text;
+    if(level === 'good') setDot('good');
+    else if(level === 'bad') setDot('bad');
+    else setDot('');
+  }
+
+  function startTimer(){
+    remaining = DURATION;
+    timerEl.textContent = remaining + "s";
+    if(tick) clearInterval(tick);
+    tick = setInterval(()=>{
+      remaining--;
+      timerEl.textContent = remaining + "s";
+      if(remaining <= 0){
+        clearInterval(tick);
+        tick = null;
+      }
+    }, 1000);
+  }
+
+  function applyLatestKpis(s){
+    const conf = (typeof s.confidence_percent === "number") ? s.confidence_percent : null;
+    const sq = (typeof s.signal_quality_score === "number") ? s.signal_quality_score : null;
+    const hr = (typeof s.heart_rate_bpm === "number") ? s.heart_rate_bpm : null;
+
+    confText.textContent = conf !== null ? (conf + "%") : "—";
+    confBar.style.width = conf !== null ? Math.max(0, Math.min(100, conf)) + "%" : "0%";
+    sqText.textContent = sq !== null ? (sq + "/10") : "—";
+    hrText.textContent = hr !== null ? (hr + " BPM") : "—";
+
+    if(s.hrv_valid && typeof s.hrv_sdnn_ms === "number"){
+      hrvText.textContent = s.hrv_sdnn_ms + " ms";
+    }else{
+      hrvText.textContent = "Not reliable";
+    }
+
+    if(conf !== null){
+      if(conf >= 75){
+        setBanner("High confidence signal. Great scan quality.", "good");
+        setStatus("Ready (High)", "good");
+      }else if(conf >= 55){
+        setBanner("Medium confidence. For best accuracy, reduce motion and improve lighting.", "warn");
+        setStatus("Ready (Medium)", "warn");
+      }else{
+        setBanner("Low confidence. Retake scan: brighter light + less movement.", "bad");
+        setStatus("Low confidence", "bad");
+      }
+    }
+  }
+
+  async function initCamera(){
+    if(stream) return;
+    stream = await navigator.mediaDevices.getUserMedia({ video: { width: 1280, height: 720 }, audio: false });
+    preview.srcObject = stream;
+  }
+
+  async function startSession(){
+    await initCamera();
+    setStatus("Creating session...", "warn");
+    setBanner("Creating a new session…", "warn");
+
+    const res = await fetch('/api/start-session', { method:'POST' });
+    const data = await res.json();
+
+    sessionId = data.session_id;
+    sidEl.textContent = sessionId || "—";
+
+    recordedBlob = null;
+    chunks = [];
+
+    btnRec.disabled = !sessionId;
+    btnUpload.disabled = true;
+    btnStart.disabled = false;
+
+    openReportBtn.style.display = "none";
+    downloadReportBtn.style.display = "none";
+
+    // reset KPIs
+    confText.textContent = "—";
+    confBar.style.width = "0%";
+    sqText.textContent = "—";
+    hrText.textContent = "—";
+    hrvText.textContent = "—";
+
+    setStatus("Ready", "good");
+    setBanner("Press “Record 90s”. Keep your face centered and reduce motion.", "good");
+  }
+
+  async function startRecording(){
+    if(!stream) await initCamera();
+    if(!sessionId){ alert("Start session first."); return; }
+
+    chunks = [];
+    recordedBlob = null;
+
+    btnStart.disabled = true;
+    btnRec.disabled = true;
+    btnUpload.disabled = true;
+
+    setStatus("Recording…", "warn");
+    setBanner("Recording... keep still and avoid lighting flicker.", "warn");
+    startTimer();
+
+    // Prefer explicit type if available (browser-dependent)
+    let options = {};
+    if(MediaRecorder.isTypeSupported('video/webm;codecs=vp8')){
+      options = { mimeType: 'video/webm;codecs=vp8' };
+    }
+
+    mediaRecorder = new MediaRecorder(stream, options);
+
+    mediaRecorder.ondataavailable = (e) => {
+      if(e.data && e.data.size > 0) chunks.push(e.data);
+    };
+
+    mediaRecorder.onstop = () => {
+      recordedBlob = new Blob(chunks, { type: (options.mimeType || 'video/webm') });
+      setStatus("Recorded", "good");
+      setBanner("Recording complete. Press “Generate Report”.", "good");
+      btnUpload.disabled = false;
+      btnStart.disabled = false;
+    };
+
+    mediaRecorder.start();
+
+    setTimeout(() => {
+      if(mediaRecorder && mediaRecorder.state === "recording") mediaRecorder.stop();
+    }, DURATION * 1000);
+  }
+
+  async function uploadVideo(){
+    if(!recordedBlob || !sessionId){ alert("Record first."); return; }
+
+    setStatus("Processing…", "warn");
+    setBanner("Uploading and generating report (plots + metrics). Please wait…", "warn");
+
+    btnUpload.disabled = true;
+    btnStart.disabled = true;
+    btnRec.disabled = true;
+
+    const form = new FormData();
+    form.append("session_id", sessionId);
+    form.append("video", recordedBlob, "session.webm");
+
+    const res = await fetch('/api/finish-session', { method:'POST', body: form });
+    const data = await res.json();
+
+    if(!data.ok){
+      setStatus("Error", "bad");
+      setBanner(data.error || "Processing failed. Check backend logs.", "bad");
+      btnUpload.disabled = false;
+      btnStart.disabled = false;
+      btnRec.disabled = false;
+      return;
+    }
+
+    setStatus("Done", "good");
+    setBanner("Report generated and stored in S3. Use Open/Download buttons.", "good");
+
+    await loadHistory();
+    await loadReportLinks(sessionId);
+
+    btnStart.disabled = false;
+    btnRec.disabled = false;
+  }
+
+  async function loadReportLinks(sid){
+    const res = await fetch(`/api/report-links?session_id=${encodeURIComponent(sid)}`);
+    const data = await res.json();
+    if(!data.ok) return;
+
+    openReportBtn.href = data.view_url;
+    downloadReportBtn.href = data.download_url;
+
+    openReportBtn.style.display = "inline-flex";
+    downloadReportBtn.style.display = "inline-flex";
+  }
+
+  async function loadHistory(){
+    const res = await fetch('/api/history');
+    const data = await res.json();
+
+    const sessions = data.sessions || [];
+    if(!sessions.length){
+      histBody.innerHTML = `<tr><td colspan="6" class="small">No sessions yet. Run a scan.</td></tr>`;
+      return;
+    }
+
+    // Update KPI tiles with latest session
+    applyLatestKpis(sessions[0]);
+
+    histBody.innerHTML = sessions.map(s => {
+      const ts = s.timestamp_utc || "—";
+      const hr = (typeof s.heart_rate_bpm === "number") ? (s.heart_rate_bpm + " BPM") : "—";
+      const conf = (typeof s.confidence_percent === "number") ? (s.confidence_percent + "%") : "—";
+      const sq = (typeof s.signal_quality_score === "number") ? (s.signal_quality_score + "/10") : "—";
+      const motion = s.motion_level || "—";
+      const light = s.lighting_level || "—";
+      return `<tr>
+        <td>${ts}</td>
+        <td>${hr}</td>
+        <td>${conf}</td>
+        <td>${sq}</td>
+        <td>${motion}</td>
+        <td>${light}</td>
+      </tr>`;
+    }).join("");
+  }
+
+  // On load
+  initCamera().catch(()=>{});
+  loadHistory().catch(()=>{});
+</script>
+
+</body>
+</html>
